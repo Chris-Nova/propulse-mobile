@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import {
-  deleteTeamMember, fetchMemberActivities, fetchTeamMember, updateTeamMemberRole,
+  deleteTeamMember, fetchMemberActivities, fetchTeamMember, fetchProjectMember, updateTeamMemberRole,
 } from '@/store/slices/teams';
 import { Activity } from '@/components/dashboard/activities';
 import { MemberRoles } from '@/types';
@@ -33,7 +33,7 @@ const DetailRow = ({ label, value, first }: { label: string; value?: string; fir
 
 // A person in your team directory: details, role (editable if you manage them), recent
 // activity, and removal. Mirrors the web member page.
-export const MemberDetail = ({ memberId }: { memberId: string }) => {
+export const MemberDetail = ({ memberId, projectId }: { memberId: string; projectId?: string }) => {
   const dispatch = useAppDispatch();
   const { theme, accent, light } = useSettingsTheme();
   const member = useAppSelector((s) => s.team.member);
@@ -48,10 +48,10 @@ export const MemberDetail = ({ memberId }: { memberId: string }) => {
   const load = useCallback(async () => {
     setLoading(true);
     setFailed(false);
-    const ok = await dispatch(fetchTeamMember(memberId) as any);
+    const ok = await dispatch((projectId ? fetchProjectMember(projectId, memberId) : fetchTeamMember(memberId)) as any);
     if (!ok) setFailed(true);
     setLoading(false);
-  }, [memberId, dispatch]);
+  }, [memberId, projectId, dispatch]);
 
   useEffect(() => {
     load();

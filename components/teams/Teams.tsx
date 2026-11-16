@@ -5,7 +5,7 @@ import {
 import { ThemedStatusBar } from '@/components/shared/ThemedStatusBar';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { setMember } from '@/store/reducers/team';
 import { fetchTeamMembers, fetchTeamInvites, deleteTeamMember } from '@/store/slices/teams';
 import { fetchProjects } from '@/store/slices/projects';
@@ -37,13 +37,16 @@ const InviteTeamForm = () => {
   const { pending } = useAppSelector((s) => s.asyncActions.fetchProjects);
   const [input, setInput] = useState('');
   const [emails, setEmails] = useState<string[]>([]);
-  const [project, setProject] = useState<string>();
+  // Opened from a project's "Add Team Members": start with that project selected
+  const { projectId: preselected } = useLocalSearchParams<{ projectId?: string }>();
+  const [project, setProject] = useState<string | undefined>(preselected);
   const [role, setRole] = useState<string>();
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const light = theme.scheme === 'light';
 
   useEffect(() => { dispatch(fetchProjects() as any); }, [dispatch]);
+  useEffect(() => { if (preselected) setProject(preselected); }, [preselected]);
 
   const addEmail = () => {
     const value = input.trim().toLowerCase();

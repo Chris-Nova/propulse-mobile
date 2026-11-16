@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
 import { AppDispatch, store } from '@/store';
+import type { Project } from '@/types';
 import { Fetch } from '@/utils/api';
 import { startAsyncAction, endAsyncAction } from '@/store/reducers/asyncActions';
 import { showFeedback } from '@/store/reducers/feedback';
@@ -113,51 +114,78 @@ interface UpdateProjectSubtask {
 
 const roundNumber = (n: number) => Math.round(n * 100) / 100;
 
-export const updateProjectSubtask = (props: UpdateProjectSubtask) => async (dispatch: AppDispatch) => {
+// Mark a subtask pending/completed. Updates the screen at once, then saves. Resolves true if saved;
+// on failure the screen goes back to how it was and the reason is shown.
+//
+// Two things differ from the web on purpose:
+//  - only `milestones`, `progress` and `status` are sent. PATCH /projects/<id> is partial, and
+//    re-sending members or files would make the server process them again.
+//  - the PATCH response has no `permissions`/`user_role` (it is serialized without the request), so
+//    it is merged into the project instead of replacing it; replacing it hides the toggles.
+export const updateProjectSubtask = (props: UpdateProjectSubtask) => async (dispatch: AppDispatch): Promise<boolean> => {
   const { project } = store.getState().project;
   const { milestoneId, subtask } = props;
-  if (!project) return;
+  if (!project) return false;
 
   let completedProjectSubtasks = 0;
   let totalProjectSubtasks = 0;
 
   const milestones = project.milestones.map((milestone) => {
-    const newMilestone = { ...milestone };
-
+    const next = { ...milestone };
     if (milestone.id === milestoneId) {
-      newMilestone.subtasks = milestone.subtasks.map((task) =>
-        task.id === subtask.id ? { ...task, ...subtask } : task
-      );
+      next.subtasks = milestone.subtasks.map((task) => (task.id === subtask.id ? { ...task, ...subtask } : task));
     }
 
-    const completed = newMilestone.subtasks.filter((t) => t.status === 'completed').length;
-    const total = newMilestone.subtasks.length;
-    const progress = total ? roundNumber((completed / total) * 100) : 0;
+    const total = next.subtasks.length;
+    const completed = next.subtasks.filter((t) => t.status === 'completed').length;
 
-    if (progress === 100) newMilestone.completed_at = new Date().toISOString();
-    newMilestone.is_completed = progress === 100;
-    newMilestone.progress = progress;
+    if (total > 0) {
+      const progress = roundNumber((completed / total) * 100);
+      const wasCompleted = milestone.is_completed;
+      next.progress = progress;
+      next.is_completed = progress === 100;
+      if (next.is_completed && !wasCompleted) next.completed_at = new Date().toISOString();
+      if (!next.is_completed) delete next.completed_at;
+    }
 
     completedProjectSubtasks += completed;
     totalProjectSubtasks += total;
-
-    return newMilestone;
+    return next;
   });
 
-  const newProgress = totalProjectSubtasks
-    ? roundNumber((completedProjectSubtasks / totalProjectSubtasks) * 100)
-    : 0;
+  const progress = totalProjectSubtasks ? roundNumber((completedProjectSubtasks / totalProjectSubtasks) * 100) : project.progress;
+  const status: Project['status'] =
+    progress === 100 ? 'completed' : project.status === 'completed' ? 'incomplete' : project.status;
 
-  const newProject = {
-    ...project,
-    milestones,
-    progress: newProgress,
-    status: newProgress === 100 ? 'completed' : project.status,
-  };
+  dispatch(setProject({ ...project, milestones, progress, status }));
+  dispatch(startAsyncAction('updateProject'));
 
-  // Optimistic update locally
-  dispatch(setProject(newProject));
+  const { success, message, data } = await Fetch({
+    path: `/projects/${project.id}`,
+    method: 'PATCH',
+    body: { milestones, progress, status } as any,
+  });
 
-  // Persist to API
-  await dispatch(updateProject(newProject.id) as any);
+  dispatch(finishAsyncAction({
+    feedbackType: success ? undefined : 'notification',
+    target: 'updateProject',
+    success,
+    message,
+  }) as any);
+
+  const current = store.getState().project.project;
+  if (!success || !current) {
+    if (!success) dispatch(setProject(project)); // put the screen back how it was
+    return false;
+  }
+
+  // Keep what the server did not send back (permissions, role, owner flag)
+  dispatch(setProject({
+    ...current,
+    ...(data ?? {}),
+    permissions: current.permissions,
+    user_role: current.user_role,
+    is_owner: current.is_owner,
+  }));
+  return true;
 };

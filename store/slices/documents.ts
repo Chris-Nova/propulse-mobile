@@ -30,6 +30,14 @@ export const fetchProjectDocuments = (projectId: string) => async (dispatch: App
   if (success && data) dispatch(setDocuments(Array.isArray(data) ? data : (data?.results ?? [])));
 };
 
+// The project screen keeps its own copy: fetchProjectDocuments above writes into the same list the
+// All Documents page shows, so using it here would leave the wrong list behind after "View all".
+export const getProjectDocuments = async (projectId: string): Promise<import('@/types').Document[] | null> => {
+  const { success, data } = await Fetch({ path: `/projects/${projectId}/documents` });
+  if (!success) return null;
+  return Array.isArray(data) ? data : (data?.results ?? []);
+};
+
 export const downloadDocument = async (fileUrl: string, fileName: string) => {
   try {
     const localUri = `${FileSystem.documentDirectory}${fileName}`;

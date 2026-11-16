@@ -281,6 +281,16 @@ export const fetchTeamMember = (memberId: string) => async (dispatch: AppDispatc
   return success && !!data;
 };
 
+// A member as seen from a project's page. Unlike fetchTeamMember (the project OWNER's own contact
+// list, so "not found" for anyone else), this works for anyone on the project.
+export const fetchProjectMember = (projectId: string, memberId: string) => async (dispatch: AppDispatch) => {
+  dispatch(startAsyncAction('fetchTeamMember'));
+  const { success, message, data } = await Fetch({ path: `/teams/projects/${projectId}/members/${memberId}` });
+  dispatch(finishAsyncAction({ target: 'fetchTeamMember', success, message }) as any);
+  if (success && data) dispatch(setMember(data));
+  return success && !!data;
+};
+
 export const changePassword = (currentPassword: string, newPassword: string) => async (dispatch: AppDispatch) => {
   dispatch(startAsyncAction('changePassword'));
   const { success, message, errors } = await Fetch({

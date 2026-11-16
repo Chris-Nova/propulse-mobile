@@ -199,6 +199,8 @@ export interface Subtask {
 }
 
 export interface TeamMember {
+  // On a project's `members` list: the team contact to open (GET /teams/members/{id}); null if none
+  central_team_id?: string | null;
   project_name: string;
   project_uuid: string;
   user_email: string;
@@ -257,6 +259,10 @@ export interface MarkMessagesAsRead {
 }
 
 export interface Project {
+  description?: string | null;
+  // The caller's role on this project and whether they own it (absent on a PATCH response)
+  user_role?: 'owner' | 'admin' | 'collaborator' | 'client' | null;
+  is_owner?: boolean;
   milestones: Milestone[];
   members: TeamMember[];
   status: ProjectStatus;
@@ -273,6 +279,7 @@ export interface Project {
   permissions?: {
     can_update_milestone: boolean;
     can_update_subtasks: boolean;
+    can_view_client_details?: boolean;
     can_send_invite: boolean;
     can_delete: boolean;
     can_edit: boolean;

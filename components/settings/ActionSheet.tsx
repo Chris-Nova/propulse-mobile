@@ -24,7 +24,16 @@ export const ActionSheet = ({
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close">
         <Pressable
-          style={[styles.sheet, { backgroundColor: theme.card, paddingBottom: Math.max(insets.bottom, 12) + 12 }]}
+          // theme.sheet is solid in both modes; theme.card is translucent in dark mode and let the page show through
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: theme.sheet,
+              borderTopWidth: StyleSheet.hairlineWidth,
+              borderColor: theme.cardBorder,
+              paddingBottom: Math.max(insets.bottom, 12) + 12,
+            },
+          ]}
           onPress={() => {}}
         >
           <View style={[styles.grab, { backgroundColor: theme.divider }]} />
