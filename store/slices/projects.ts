@@ -77,7 +77,14 @@ export const updateProject = (projectId: string) => async (dispatch: AppDispatch
   }) as any);
 
   if (success && data) {
-    dispatch(setProject(data));
+    // The PATCH response has no `permissions`/`user_role`/`is_owner` (it is serialized without the
+    // request), so keep the ones we already have rather than hiding the project's buttons.
+    const current = store.getState().project.project;
+    dispatch(setProject(
+      current && current.id === data.id
+        ? { ...data, permissions: current.permissions, user_role: current.user_role, is_owner: current.is_owner }
+        : data
+    ));
   }
 
   return success;

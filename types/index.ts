@@ -463,6 +463,11 @@ export interface Document {
   status: string;
   type: string;
   id: string;
+  // Where the file came from: uploaded to the project, or attached in a project chat room
+  source?: 'project' | 'conversation';
+  // Whether the person can manage the file (the flag the web uses to allow deleting it)
+  is_owner?: boolean;
+  project_id?: string;
 }
 
 export interface DocumentState {

@@ -1,5 +1,5 @@
-import { DocumentsList } from '@/components/documents/Documents';
+import { DocumentsHome } from '@/components/documents/DocumentsHome';
 
 export default function DocumentsScreen() {
-  return <DocumentsList />;
+  return <DocumentsHome />;
 }

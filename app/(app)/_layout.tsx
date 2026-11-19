@@ -104,6 +104,7 @@ export default function AppLayout() {
 
       {/* Hidden screens */}
       <Tabs.Screen name="documents/index" options={hidden} />
+      <Tabs.Screen name="documents/all" options={hidden} />
       <Tabs.Screen name="analytics/index" options={hidden} />
       <Tabs.Screen name="messages/index" options={hidden} />
       {/* The chat designs have no tab bar */}

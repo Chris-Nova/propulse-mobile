@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   View, Text, FlatList, StyleSheet, TouchableOpacity, RefreshControl, Linking, Alert,
 } from 'react-native';
+import { router } from 'expo-router';
 import { ThemedStatusBar } from '@/components/shared/ThemedStatusBar';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
@@ -32,7 +33,7 @@ const MIME_LABELS: Record<string, string> = {
 // Short label for the type pill: the file extension if there is one ("plan.dxf" -> "DXF"),
 // otherwise a known mime type, otherwise a short mime subtype, otherwise "FILE".
 // Long values such as "vnd.openxmlformats-officedocument..." must never reach the pill.
-const extensionOf = (d: Document) => {
+export const extensionOf = (d: Document) => {
   const m = d.document_name?.match(/\.([A-Za-z0-9]{1,5})$/);
   if (m) return m[1].toUpperCase();
   const mime = (d.mime_type ?? '').toLowerCase();
@@ -43,7 +44,7 @@ const extensionOf = (d: Document) => {
   return t && t.length <= 5 ? t : 'FILE';
 };
 
-const iconFor = (ext: string): { icon: keyof typeof Ionicons.glyphMap; tone: 'pink' | 'lavender' | 'mint' | 'amber' | 'blue' } => {
+export const iconFor = (ext: string): { icon: keyof typeof Ionicons.glyphMap; tone: 'pink' | 'lavender' | 'mint' | 'amber' | 'blue' } => {
   if (ext === 'PDF') return { icon: 'document-text-outline', tone: 'pink' };
   if (['DXF', 'DWG'].includes(ext)) return { icon: 'link-outline', tone: 'lavender' };
   if (['DOC', 'DOCX', 'TXT'].includes(ext)) return { icon: 'document-text-outline', tone: 'blue' };
@@ -118,6 +119,17 @@ export const DocumentsList: React.FC<DocumentsListProps> = ({ projectId }) => {
         ListHeaderComponent={
           <View>
             {!projectId && <AppHeader />}
+            {!projectId && (
+              <TouchableOpacity
+                onPress={() => (router.canGoBack() ? router.back() : router.replace('/(app)/documents' as any))}
+                style={styles.back}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 16 }}
+                accessibilityLabel="Back to documents"
+              >
+                <Ionicons name="chevron-back" size={18} color={theme.muted} />
+                <Text style={{ color: theme.muted, fontSize: 13 }}>Documents</Text>
+              </TouchableOpacity>
+            )}
             {!projectId && (
               <View style={{ marginTop: 20 }}>
                 <PageTitle
@@ -196,6 +208,7 @@ export const DocumentsList: React.FC<DocumentsListProps> = ({ projectId }) => {
 const styles = StyleSheet.create({
   screenList: { paddingHorizontal: 16, paddingBottom: 28, flexGrow: 1 },
   emptyText: { textAlign: 'center', fontSize: 13, marginTop: 40, paddingHorizontal: 24 },
+  back: { flexDirection: 'row', alignItems: 'center', marginTop: 10, alignSelf: 'flex-start' },
   docRow: {
     flexDirection: 'row', gap: 12, padding: 14, borderLeftWidth: 1, borderRightWidth: 1,
   },
