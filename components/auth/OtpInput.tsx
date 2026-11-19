@@ -12,7 +12,7 @@ interface Props {
 // OS "code from email/SMS" suggestion all behave like a normal text field.
 export const OtpInput = ({ value, onChange, length = 6 }: Props) => {
   const theme = useAuthTheme();
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [focused, setFocused] = useState(false);
   const activeIndex = Math.min(value.length, length - 1);
 

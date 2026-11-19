@@ -144,7 +144,7 @@ export const ChatRoom = ({ chatId }: { chatId: string }) => {
   const insets = useSafeAreaInsets();
   const { theme, accent } = useSettingsTheme();
   const listRef = useRef<FlatList>(null);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const { chats, message, editedMessage, teamMembers } = useAppSelector((s) => s.chat);
   const { user } = useAppSelector((s) => s.account);

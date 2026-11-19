@@ -76,6 +76,20 @@ const Bar = ({ value, fill, track, height = 6 }: { value: number; fill: string; 
   </View>
 );
 
+const Detail = ({
+  icon, label, value, theme, light,
+}: { icon: keyof typeof Ionicons.glyphMap; label: string; value: string; theme: DashboardTheme; light: boolean }) => (
+  <View style={styles.detail}>
+    <View style={[styles.detailIcon, { backgroundColor: light ? '#E3DFF5' : 'rgba(255,255,255,0.08)' }]}>
+      <Ionicons name={icon} size={15} color={BRAND_PURPLE} />
+    </View>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text style={{ color: theme.muted, fontSize: 10.5 }}>{label}</Text>
+      <Text style={{ color: theme.text, fontSize: 12.5, fontWeight: '600', marginTop: 1 }} numberOfLines={2}>{value}</Text>
+    </View>
+  </View>
+);
+
 const SectionTitle = ({
   title, onViewAll, viewAllLabel = 'View all', theme,
 }: { title: string; onViewAll?: () => void; viewAllLabel?: string; theme: DashboardTheme }) => (
@@ -352,6 +366,7 @@ export const ProjectDetail = () => {
   const headerBorder = light ? '#E9E4F8' : 'rgba(115,75,169,0.35)';
   const visibleMilestones = showAllMilestones ? milestones : milestones.slice(0, MILESTONES_COLLAPSED);
   const roleLabel = cap(project.user_role);
+  const manager = (project.owner_name ?? '').trim() || project.owner_email || '';
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.background }}>
@@ -387,6 +402,20 @@ export const ProjectDetail = () => {
               </Text>
             </View>
           </View>
+
+          <View style={[styles.detailBox, { borderTopColor: headerBorder }]}>
+            <View style={styles.detailRow}>
+              <Detail icon="calendar-outline" label="Start date" value={fmtDate(project.start_date) || 'Not set'} theme={theme} light={light} />
+              <Detail icon="flag-outline" label="End date" value={fmtDate(project.end_date) || 'Not set'} theme={theme} light={light} />
+            </View>
+            {/* The owner already knows it is theirs; everyone else sees who runs the project */}
+            {!project.is_owner && !!manager && (
+              <View style={styles.detailRow}>
+                <Detail icon="person-outline" label="Project Manager" value={manager} theme={theme} light={light} />
+              </View>
+            )}
+          </View>
+
           {(canEdit || canInvite) && (
             <View style={styles.headActions}>
               {canEdit && (
@@ -395,7 +424,7 @@ export const ProjectDetail = () => {
                   style={[styles.btnFilled, { backgroundColor: BRAND_PURPLE }]}
                   accessibilityLabel="Edit project"
                 >
-                  <Text style={{ color: '#FFFFFF', fontWeight: '600', fontSize: 13 }}>Edit Project</Text>
+                  <Text style={{ color: '#FFFFFF', fontWeight: '600', fontSize: 13 }} numberOfLines={1} adjustsFontSizeToFit>Edit Project</Text>
                 </TouchableOpacity>
               )}
               {canInvite && (
@@ -404,7 +433,7 @@ export const ProjectDetail = () => {
                   style={[styles.btnOutline, { borderColor: BRAND_PURPLE }]}
                   accessibilityLabel="Add team members"
                 >
-                  <Text style={{ color: BRAND_PURPLE, fontWeight: '600', fontSize: 13 }}>Add Team Members</Text>
+                  <Text style={{ color: BRAND_PURPLE, fontWeight: '600', fontSize: 13 }} numberOfLines={1} adjustsFontSizeToFit>Add Team Members</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -593,9 +622,13 @@ const styles = StyleSheet.create({
   headRow: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
   logoBox: { width: 54, height: 54, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   rolePill: { alignSelf: 'flex-start', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 3, marginBottom: 6 },
-  headActions: { marginTop: 14, gap: 10 },
-  btnFilled: { alignSelf: 'flex-end', borderRadius: 10, paddingHorizontal: 18, paddingVertical: 9 },
-  btnOutline: { borderWidth: 1, borderRadius: 10, paddingVertical: 10, alignItems: 'center' },
+  detailBox: { marginTop: 14, paddingTop: 14, borderTopWidth: StyleSheet.hairlineWidth, gap: 12 },
+  detailRow: { flexDirection: 'row', gap: 12 },
+  detail: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  detailIcon: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  headActions: { marginTop: 14, flexDirection: 'row', gap: 10 },
+  btnFilled: { flex: 1, height: 42, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  btnOutline: { flex: 1, height: 42, borderWidth: 1, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
   twoCol: { flexDirection: 'row', gap: 12 },
   tileTitle: { fontSize: 13.5, fontWeight: '600' },
   clientRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },

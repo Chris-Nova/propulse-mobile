@@ -51,12 +51,16 @@ export const markNotificationRead = (id: string) => async (dispatch: AppDispatch
   }
 };
 
-// POST /notifications/mark-all-read (not in the design yet, ready for when it is).
+// POST /notifications/mark-all-read. Called by the "Mark all as read" link on the notifications screen.
 export const markAllNotificationsRead = () => async (dispatch: AppDispatch) => {
   dispatch(allRead());
   const { success } = await Fetch({ path: '/notifications/mark-all-read', method: 'POST' });
   if (!success) {
     dispatch(fetchUnreadCount(true));
     dispatch(fetchNotifications(1));
+    return;
   }
+  // Take the server's word for the count, so a slower count request that started earlier cannot
+  // put the red dot back
+  dispatch(fetchUnreadCount(true));
 };

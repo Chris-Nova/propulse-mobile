@@ -10,7 +10,7 @@ import {
   AppNotification, liveAlertToNotification, liveMessagesClearedFor,
 } from '@/store/reducers/notifications';
 import {
-  fetchNotifications, fetchUnreadCount, markNotificationRead,
+  fetchNotifications, fetchUnreadCount, markNotificationRead, markAllNotificationsRead,
 } from '@/store/slices/notifications';
 import { BRAND_PURPLE } from '@/constants/authTheme';
 import { timeAgo } from '@/utils/format';
@@ -46,15 +46,16 @@ export const NotificationCenter = () => {
   const insets = useSafeAreaInsets();
   const { openMenu } = useMenu();
   const { theme } = useSettingsTheme();
-  const { items: serverItems, liveMessages, loading, loaded, hasMore, page, error } = useAppSelector((s) => s.notifications);
+  const { items: serverItems, liveMessages, unreadCount, loading, loaded, hasMore, page, error } = useAppSelector((s) => s.notifications);
   // Messages that just arrived come first; the server's list follows
   const items = React.useMemo(
     () => [...liveMessages.map(liveAlertToNotification), ...serverItems],
     [liveMessages, serverItems]
   );
+  const hasUnread = unreadCount > 0 || items.some((i) => !i.is_read);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Load (and re-load) whenever the screen is shown
+  // Load (and re-load) whenever the screen is shown. Nothing is marked read just by looking.
   useFocusEffect(
     useCallback(() => {
       dispatch(fetchNotifications(1) as any);
@@ -119,11 +120,23 @@ export const NotificationCenter = () => {
         {/* Already here: the bell just keeps its dot in sync */}
         <NotificationBell onPress={() => {}} />
       </View>
-      <Text style={[styles.subtitle, { color: theme.muted }]}>Stay updated with the latest activity.</Text>
+      <View style={styles.subRow}>
+        <Text style={[styles.subtitle, { color: theme.muted }]}>Stay updated with the latest activity.</Text>
+        {hasUnread && (
+          <TouchableOpacity
+            onPress={() => dispatch(markAllNotificationsRead() as any)}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Mark all notifications as read"
+          >
+            <Text style={styles.markAll}>Mark all as read</Text>
+          </TouchableOpacity>
+        )}
+      </View>
     </View>
   );
 
-  let empty: React.ReactNode = null;
+  let empty: React.ReactElement | undefined;
   if (!loaded && loading) {
     empty = <ActivityIndicator style={{ marginTop: 56 }} color={BRAND_PURPLE} />;
   } else if (error && items.length === 0) {
@@ -157,7 +170,7 @@ export const NotificationCenter = () => {
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
         ListFooterComponent={
-          loading && loaded && items.length > 0 ? <ActivityIndicator style={{ marginVertical: 16 }} color={BRAND_PURPLE} /> : null
+          loading && loaded && items.length > 0 ? <ActivityIndicator style={{ marginVertical: 16 }} color={BRAND_PURPLE} /> : undefined
         }
         ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
         contentContainerStyle={[styles.content, { paddingTop: insets.top + 14 }]}
@@ -177,7 +190,9 @@ const styles = StyleSheet.create({
   logo: { width: 94, height: 15 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 22 },
   title: { fontSize: 17, fontWeight: '600' },
-  subtitle: { fontSize: 12, marginTop: 8, marginLeft: 36, marginBottom: 20 },
+  subRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 8, marginBottom: 20 },
+  subtitle: { fontSize: 12, marginLeft: 36, flexShrink: 1 },
+  markAll: { color: BRAND_PURPLE, fontSize: 12, fontWeight: '600' },
 
   item: { paddingVertical: 16 },
   itemRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 14 },
