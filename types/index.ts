@@ -1,5 +1,7 @@
 
 export interface User {
+  /** Id of the card on file; null/absent until a payment method has been added */
+  stripe_payment_method?: string | null;
   id: string;
   email: string;
   first_name: string;
@@ -103,6 +105,9 @@ export interface AsyncActionsState {
   updateUserProfile: AsyncAction;
   fetchSubscription: AsyncAction;
   createSetupIntent: AsyncAction;
+  fetchPaymentMethods: AsyncAction;
+  fetchSubscriptionHistory: AsyncAction;
+  updatePaymentMethod: AsyncAction;
   resendTeamInvite: AsyncAction;
   fetchUserByEmail: AsyncAction;
   fetchUserProfile: AsyncAction;
@@ -409,10 +414,41 @@ export interface PlanQuota {
   users: { admin: { allocated: number | 'unlimited'; used: number } };
 }
 
+// A saved card, from GET /payment/subscription/payment-methods
+export interface PaymentMethod {
+  id: string;
+  brand?: string | null;
+  last4?: string | null;
+  exp_month?: number | null;
+  exp_year?: number | null;
+  is_default: boolean;
+}
+
+// One Stripe invoice, from GET /payment/subscription/history (newest first). Amounts are in major
+// units (dollars), not cents.
+export interface Invoice {
+  id: string;
+  number?: string | null;
+  status?: 'draft' | 'open' | 'paid' | 'uncollectible' | 'void' | string | null;
+  amount_due: number;
+  amount_paid: number;
+  currency?: string | null;
+  description?: string | null;
+  period_start?: string | null;
+  period_end?: string | null;
+  created_at?: string | null;
+  hosted_invoice_url?: string | null;
+  invoice_pdf?: string | null;
+}
+
 export interface AccountState {
   subscription: Subscription;
   plans: Plan[];
   quota: PlanQuota;
+  /** Saved cards; null until first loaded */
+  paymentMethods: PaymentMethod[] | null;
+  /** Billing history (invoices); null until first loaded */
+  invoices: Invoice[] | null;
   user?: any;
   model: any;
 }

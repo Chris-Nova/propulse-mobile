@@ -2,12 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Linking, AppState,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { refreshBilling, startCheckout, confirmCheckout, changePlan } from '@/store/slices/billing';
-import { Plan, PlanQuota } from '@/types';
+import { Plan, PlanQuota, PaymentMethod } from '@/types';
 import { BRAND_PURPLE } from '@/constants/authTheme';
 import { formatLong } from '@/utils/format';
 import { SettingsShell } from '@/components/settings/SettingsShell';
@@ -76,11 +76,68 @@ const Usage = ({ quota }: { quota: PlanQuota }) => {
   );
 };
 
+// ─── Payment method ────────────────────────────────────────
+
+const PAYMENT_METHODS_ROUTE = '/(app)/account/payment-methods' as any;
+
+const brandLabel = (brand?: string | null) =>
+  brand ? brand.charAt(0).toUpperCase() + brand.slice(1).replace('_', ' ') : 'Card';
+
+const PaymentCard = ({
+  method, hasCard, hasPlan,
+}: { method?: PaymentMethod; hasCard: boolean; hasPlan: boolean }) => {
+  const { theme, accent } = useSettingsTheme();
+  const exp = method?.exp_month && method?.exp_year
+    ? `${String(method.exp_month).padStart(2, '0')}/${String(method.exp_year).slice(-2)}`
+    : '';
+  return (
+    <Card style={styles.cardPad}>
+      <View style={styles.planHead}>
+        <View style={[styles.statusIcon, { backgroundColor: hasCard || !hasPlan ? theme.palette.lavender.bg : theme.palette.amber.bg }]}>
+          <Ionicons
+            name="card-outline"
+            size={22}
+            color={hasCard || !hasPlan ? theme.palette.lavender.icon : theme.palette.amber.icon}
+          />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: theme.text, fontSize: 15, fontWeight: '700' }}>
+            {hasCard || !hasPlan ? 'Payment method' : 'Payment method required'}
+          </Text>
+          <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18, marginTop: 2 }}>
+            {hasCard
+              ? method
+                ? `${brandLabel(method.brand)} •••• ${method.last4 ?? '----'}${exp ? ` · Expires ${exp}` : ''}`
+                : 'A card is on file.'
+              : hasPlan
+                ? 'Add a payment method to avoid restriction to subscription benefits.'
+                : 'Add a card now so your subscription can be billed when you choose a plan.'}
+          </Text>
+        </View>
+      </View>
+      <TouchableOpacity
+        onPress={() => router.push(PAYMENT_METHODS_ROUTE)}
+        activeOpacity={0.85}
+        style={[
+          styles.btn,
+          hasCard ? { borderWidth: 1.5, borderColor: BRAND_PURPLE } : { backgroundColor: BRAND_PURPLE },
+        ]}
+        accessibilityRole="button"
+      >
+        <Text style={{ color: hasCard ? accent : '#FFFFFF', fontSize: 15, fontWeight: '600' }}>
+          {hasCard ? 'Payment methods & history' : 'Add Payment Method'}
+        </Text>
+      </TouchableOpacity>
+    </Card>
+  );
+};
+
 // ─── Plans ─────────────────────────────────────────────────
 
 type Action =
   | { kind: 'current' }
   | { kind: 'contact' }
+  | { kind: 'trial'; label: string }
   | { kind: 'checkout'; label: string }
   | { kind: 'change'; label: string; isUpgrade: boolean }
   | { kind: 'none' };
@@ -96,6 +153,7 @@ const PlanCard = ({
   const shown = open ? features : features.slice(0, COLLAPSED_FEATURES);
   const perSeat = plan.billing_unit === 'per_seat';
   const buys = action.kind === 'checkout' || action.kind === 'change';
+  const hasButton = buys || action.kind === 'trial';
   const total = perSeat ? plan.price * seats : plan.price;
 
   return (
@@ -165,7 +223,7 @@ const PlanCard = ({
         </View>
       )}
 
-      {(buys || action.kind === 'contact') && (
+      {(hasButton || action.kind === 'contact') && (
         <TouchableOpacity
           onPress={onPress}
           disabled={busy}
@@ -197,7 +255,7 @@ const PlanCard = ({
 export const BillingScreen = () => {
   const dispatch = useAppDispatch();
   const { theme, accent } = useSettingsTheme();
-  const { subscription, plans, quota } = useAppSelector((s) => s.account);
+  const { subscription, plans, quota, paymentMethods, user } = useAppSelector((s) => s.account);
 
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -243,6 +301,9 @@ export const BillingScreen = () => {
   const hasPlan = !!plan && (onTrial || paid);
   const cancelled = subscription.status === 'cancelled';
   const hasQuota = hasPlan && (quota.active_projects.allocated !== 0 || quota.storage.allocated !== 0);
+  // A card is on file when the server says so, or when its list of cards is not empty
+  const defaultCard = paymentMethods?.find((m) => m.is_default) ?? paymentMethods?.[0];
+  const hasCard = !!user?.stripe_payment_method || !!defaultCard;
 
   const actionFor = (p: Plan): Action => {
     if (paid && plan?.name === p.name) return { kind: 'current' };
@@ -253,10 +314,19 @@ export const BillingScreen = () => {
       const isUpgrade = rank(p.name) > rank(plan?.name);
       return { kind: 'change', label: isUpgrade ? 'Upgrade' : 'Downgrade', isUpgrade };
     }
+    // Same as the web: no plan yet and the free trial not used up → "Start Free Trial"
+    if (!plan && !subscription.is_trial_expired) return { kind: 'trial', label: 'Start Free Trial' };
     return { kind: 'checkout', label: 'Subscribe' };
   };
 
   const seatsFor = (p: Plan) => (p.billing_unit === 'per_seat' ? seats : 1);
+
+  // The web's /subscription/activate/<plan>?is_free_trial=true page
+  const startTrial = (p: Plan) =>
+    router.push({
+      pathname: '/(app)/account/activate',
+      params: { planName: p.name, is_free_trial: 'true' },
+    } as any);
 
   const subscribe = (p: Plan) => {
     const n = seatsFor(p);
@@ -296,8 +366,19 @@ export const BillingScreen = () => {
           text: isUpgrade ? 'Upgrade' : 'Downgrade',
           onPress: async () => {
             setBusy(p.name);
-            await dispatch(changePlan(p.name, isUpgrade, n) as any);
+            const result = await dispatch(changePlan(p.name, isUpgrade, n) as any);
             setBusy(null);
+            // The server wants a card first, as the web does: take them to add one
+            if (result === 'needs_card') {
+              Alert.alert(
+                'Add a payment method',
+                'Please set up your payment method first, then choose your plan again.',
+                [
+                  { text: 'Not now', style: 'cancel' },
+                  { text: 'Add payment method', onPress: () => router.push(PAYMENT_METHODS_ROUTE) },
+                ]
+              );
+            }
           },
         },
       ]
@@ -306,6 +387,7 @@ export const BillingScreen = () => {
 
   const onPlanPress = (p: Plan, a: Action) => {
     if (a.kind === 'contact') Linking.openURL(SALES_URL).catch(() => Alert.alert('Error', 'Unable to open your email app.'));
+    else if (a.kind === 'trial') startTrial(p);
     else if (a.kind === 'checkout') subscribe(p);
     else if (a.kind === 'change') change(p, a.isUpgrade);
   };
@@ -329,7 +411,9 @@ export const BillingScreen = () => {
     ? `${days} day${days === 1 ? '' : 's'} left, ending ${formatLong(subscription.end_date)}. You have full access until then.`
     : paid
       ? `Subscribed${subscription.start_date ? ` since ${formatLong(subscription.start_date)}` : ''}.`
-      : 'Choose a plan below to keep creating projects and sending messages.';
+      : !plan && !subscription.is_trial_expired
+        ? 'You’re not subscribed to any plan yet. Activate your free trial to enjoy all the features.'
+        : 'Choose a plan below to keep creating projects and sending messages.';
 
   return (
     <SettingsShell title="Billing & Plan">
@@ -378,6 +462,13 @@ export const BillingScreen = () => {
               </TouchableOpacity>
             </View>
           </Card>
+        </>
+      )}
+
+      {loaded && (
+        <>
+          <Gap />
+          <PaymentCard method={defaultCard} hasCard={hasCard} hasPlan={hasPlan} />
         </>
       )}
 

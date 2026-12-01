@@ -1,6 +1,7 @@
 import { Redirect } from 'expo-router';
 
-// Replaced by the Billing screen
-export default function Legacy() {
-  return <Redirect href={'/(app)/account/billing' as any} />;
+// The web app's /subscription/payment-method address (e.g. from an old link) opens the
+// Payment Methods screen
+export default function PaymentMethodRoute() {
+  return <Redirect href={'/(app)/account/payment-methods' as any} />;
 }

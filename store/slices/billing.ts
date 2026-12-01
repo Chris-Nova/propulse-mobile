@@ -2,7 +2,13 @@ import { AppDispatch, store } from '@/store';
 import { Fetch } from '@/utils/api';
 import { startAsyncAction, endAsyncAction } from '@/store/reducers/asyncActions';
 import { showFeedback } from '@/store/reducers/feedback';
-import { fetchSubscription, fetchSubscriptionPlans, fetchSubscriptionQuota } from '@/store/slices/teams';
+import { setPaymentMethods, setInvoices } from '@/store/reducers/account';
+import { BRAND_PURPLE } from '@/constants/authTheme';
+import { ensureStripeReady, STRIPE_PUBLISHABLE_KEY } from '@/utils/stripe';
+import { PaymentMethod, Invoice } from '@/types';
+import {
+  fetchSubscription, fetchSubscriptionPlans, fetchSubscriptionQuota, fetchUserProfile,
+} from '@/store/slices/teams';
 
 const finishAsyncAction = (payload: any) => (dispatch: AppDispatch) => {
   if (payload.feedbackType) {
@@ -27,7 +33,162 @@ export const refreshBilling = () => async (dispatch: AppDispatch) => {
     dispatch(fetchSubscription() as any),
     dispatch(fetchSubscriptionPlans() as any),
     dispatch(fetchSubscriptionQuota() as any),
+    dispatch(fetchPaymentMethods() as any),
   ]);
+};
+
+// ─── Payment methods and billing history ───────────────────
+
+// Saved cards. A company with no billing profile yet answers "billing_setup_required", which just
+// means there are no cards, so it is not shown as an error.
+export const fetchPaymentMethods = () => async (dispatch: AppDispatch) => {
+  dispatch(startAsyncAction('fetchPaymentMethods'));
+
+  const { success, message, data, code } = await Fetch({ path: '/payment/subscription/payment-methods' });
+  const none = !success && code === 'billing_setup_required';
+
+  dispatch(finishAsyncAction({ target: 'fetchPaymentMethods', success: success || none, message }) as any);
+
+  if (success && Array.isArray(data)) dispatch(setPaymentMethods(data as PaymentMethod[]));
+  else if (none) dispatch(setPaymentMethods([]));
+  return success || none;
+};
+
+// Stripe invoices, newest first
+export const fetchBillingHistory = () => async (dispatch: AppDispatch) => {
+  dispatch(startAsyncAction('fetchSubscriptionHistory'));
+
+  const { success, message, data, code } = await Fetch({ path: '/payment/subscription/history' });
+  const none = !success && code === 'billing_setup_required';
+
+  dispatch(finishAsyncAction({ target: 'fetchSubscriptionHistory', success: success || none, message }) as any);
+
+  if (success && Array.isArray(data)) dispatch(setInvoices(data as Invoice[]));
+  else if (none) dispatch(setInvoices([]));
+  return success || none;
+};
+
+export type AddCardResult = 'saved' | 'cancelled' | 'failed';
+
+type CardStep =
+  | { ok: true; customerId: string; paymentMethodId: string }
+  | { ok: false; result: 'cancelled' | 'failed' };
+
+// The card step shared by "add a payment method" and "start a free trial":
+//   1. POST /payment/setup  → a Stripe SetupIntent for this company's customer
+//   2. Stripe's payment sheet → the person enters the card (nothing is charged here)
+//   3. Read the saved card's id back from the confirmed SetupIntent
+const collectCard = (submitLabel: string) => async (dispatch: AppDispatch): Promise<CardStep> => {
+  const fail = (message: string): CardStep => {
+    dispatch(toast(message, 'error'));
+    return { ok: false, result: 'failed' };
+  };
+
+  if (!STRIPE_PUBLISHABLE_KEY) {
+    return fail('Card payments are not set up in this build (EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY is missing).');
+  }
+
+  const stripe = await ensureStripeReady();
+  if (!stripe) {
+    return fail('Adding a card isn’t available in this version of the app. Please update the app and try again.');
+  }
+
+  dispatch(startAsyncAction('createSetupIntent'));
+  const setup = await Fetch({ path: '/payment/setup', method: 'POST' });
+  dispatch(finishAsyncAction({ target: 'createSetupIntent', success: setup.success, message: setup.message }) as any);
+
+  const clientSecret: string | undefined = setup.data?.client_secret;
+  const customerId: string | undefined = setup.data?.customer?.id;
+  if (!setup.success || !clientSecret || !customerId) {
+    return fail(setup.message || 'We couldn’t start the card form. Please try again.');
+  }
+
+  const init = await stripe.initPaymentSheet({
+    merchantDisplayName: 'ProPulse',
+    setupIntentClientSecret: clientSecret,
+    returnURL: 'propulse://stripe-redirect',
+    primaryButtonLabel: submitLabel,
+    appearance: { colors: { primary: BRAND_PURPLE } },
+  });
+  if (init.error) return fail(init.error.message || 'We couldn’t open the card form. Please try again.');
+
+  const sheet = await stripe.presentPaymentSheet();
+  if (sheet.error) {
+    if (sheet.error.code === stripe.PaymentSheetError.Canceled) return { ok: false, result: 'cancelled' };
+    return fail(sheet.error.message || 'Your card could not be saved. Please try again.');
+  }
+
+  // The sheet does not hand back the card, so read it from the confirmed SetupIntent
+  const intent = await stripe.retrieveSetupIntent(clientSecret);
+  const paymentMethodId = intent.setupIntent?.paymentMethodId;
+  if (intent.error || !paymentMethodId) {
+    return fail(intent.error?.message || 'Your card was entered but could not be confirmed. Please try again.');
+  }
+
+  return { ok: true, customerId, paymentMethodId };
+};
+
+// Adds a card, or replaces the one on file (the web's Payment Method page):
+// the card step above, then PUT /payment/subscription makes it the default.
+export const addPaymentMethod = () => async (dispatch: AppDispatch): Promise<AddCardResult> => {
+  const card: CardStep = await dispatch(collectCard('Save card') as any);
+  if (!card.ok) return card.result;
+
+  dispatch(startAsyncAction('updatePaymentMethod'));
+  const saved = await Fetch({
+    path: '/payment/subscription',
+    method: 'PUT',
+    body: { customer_id: card.customerId, payment_method: card.paymentMethodId },
+  });
+  dispatch(finishAsyncAction({ target: 'updatePaymentMethod', success: saved.success, message: saved.message }) as any);
+
+  if (!saved.success) {
+    dispatch(toast(saved.message || 'Your card could not be saved. Please try again.', 'error'));
+    return 'failed';
+  }
+
+  // The server now has a card on file: refresh what the screens read it from
+  await Promise.all([
+    dispatch(fetchPaymentMethods() as any),
+    dispatch(fetchSubscription() as any),
+    dispatch(fetchUserProfile() as any),
+  ]);
+  dispatch(toast('Payment method saved.', 'success'));
+  return 'saved';
+};
+
+// The web's /subscription/activate/<plan> page ("Start Free Trial" on the plan cards): the card step,
+// then POST /payment/subscription with the plan and seats, as the web sends them.
+export const activateSubscription = (planName: string, seats: number, isFreeTrial: boolean) => async (
+  dispatch: AppDispatch
+): Promise<AddCardResult> => {
+  const card: CardStep = await dispatch(collectCard(isFreeTrial ? 'Start free trial' : 'Subscribe') as any);
+  if (!card.ok) return card.result;
+
+  dispatch(startAsyncAction('createSubscription'));
+  const { success, message } = await Fetch({
+    path: '/payment/subscription',
+    method: 'POST',
+    body: {
+      payment_method: card.paymentMethodId,
+      customer_id: card.customerId,
+      quantity: seats,
+      plan_name: planName,
+    },
+  });
+  dispatch(finishAsyncAction({ target: 'createSubscription', success, message }) as any);
+
+  if (!success) {
+    dispatch(toast(message || 'We couldn’t start your subscription. Please try again.', 'error'));
+    return 'failed';
+  }
+
+  await Promise.all([
+    dispatch(refreshBilling() as any),
+    dispatch(fetchUserProfile() as any),
+  ]);
+  dispatch(toast(isFreeTrial ? 'Your free trial has started.' : 'Your subscription is active. Thank you!', 'success'));
+  return 'saved';
 };
 
 // Step 1 of subscribing: ask the server for a Stripe Checkout page. Returns what the screen needs to
@@ -83,25 +244,35 @@ export const confirmCheckout = (sessionId: string) => async (dispatch: AppDispat
 };
 
 // Switch between plans for someone who already pays. The server only allows this once there is a
-// Stripe subscription; anyone else subscribes through Checkout.
-export const changePlan = (planName: string, isUpgrade: boolean, seats = 1) => async (dispatch: AppDispatch) => {
+// Stripe subscription; anyone else subscribes through Checkout. "needs_card" means the server asked
+// for a payment method first (the web sends the person to its payment-method page for this).
+export type ChangePlanResult = 'done' | 'needs_card' | 'failed';
+
+export const changePlan = (planName: string, isUpgrade: boolean, seats = 1) => async (
+  dispatch: AppDispatch
+): Promise<ChangePlanResult> => {
   dispatch(startAsyncAction('updateSubscriptionPlan'));
 
-  const { success, message } = await Fetch({
+  const { success, message, code } = await Fetch({
     path: '/subscription',
     method: 'PUT',
     body: { plan_name: planName, is_upgrade: isUpgrade, quantity: seats },
   });
 
+  const needsCard = !success && code === 'billing_setup_required';
+
   dispatch(finishAsyncAction({
-    feedbackType: 'notification',
+    feedbackType: needsCard ? undefined : 'notification',
     target: 'updateSubscriptionPlan',
     success,
     message: success ? 'Your plan has been updated.' : message,
   }) as any);
 
-  if (success) await dispatch(refreshBilling() as any);
-  return success;
+  if (success) {
+    await dispatch(refreshBilling() as any);
+    return 'done';
+  }
+  return needsCard ? 'needs_card' : 'failed';
 };
 
 export const acceptTeamInvite = (inviteId: string) => async (dispatch: AppDispatch) => {

@@ -5,7 +5,7 @@ import { router } from 'expo-router';
 
 import { startAsyncAction, endAsyncAction } from '@/store/reducers/asyncActions';
 import { showFeedback } from '@/store/reducers/feedback';
-import { setUser } from '@/store/reducers/account';
+import { setUser, setPaymentMethods, setInvoices } from '@/store/reducers/account';
 import { TokenStorage, Storage } from '@/utils/storage';
 import { AppDispatch, store } from '@/store';
 import { Fetch } from '@/utils/api';
@@ -215,6 +215,9 @@ export const resetPassword = () => async (dispatch: AppDispatch) => {
 export const signOut = () => async (dispatch: AppDispatch) => {
   await TokenStorage.clear();
   dispatch(resetNotifications());
+  // Cards and invoices belong to the company that was signed in
+  dispatch(setPaymentMethods(null));
+  dispatch(setInvoices(null));
   dispatch(disconnectSocket() as any);
   router.replace('/(auth)/welcome');
 };

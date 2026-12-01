@@ -7,6 +7,9 @@ const pendingAsyncAction = { ...asyncAction, pending: true };
 const initialState: AsyncActionsState = {
   createPaymentIntent: pendingAsyncAction,
   createSetupIntent: pendingAsyncAction,
+  fetchPaymentMethods: asyncAction,
+  fetchSubscriptionHistory: asyncAction,
+  updatePaymentMethod: asyncAction,
   resendVerificationEmail: asyncAction,
   updateSubscriptionPlan: asyncAction,
   fetchSubscriptionQuota: asyncAction,
