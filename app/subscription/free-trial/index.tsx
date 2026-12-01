@@ -1,10 +1,6 @@
-import { Screen } from '@/components/shared';
-import FreeTrial from '@/components/billing/FreeTrial';
+import { Redirect } from 'expo-router';
 
-export default function FreeTrialScreen() {
-  return (
-    <Screen title="Free Trial" scrollable={false}>
-      <FreeTrial />
-    </Screen>
-  );
+// Replaced by the Billing screen
+export default function Legacy() {
+  return <Redirect href={'/(app)/account/billing' as any} />;
 }

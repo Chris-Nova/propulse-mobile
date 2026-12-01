@@ -12,7 +12,7 @@ const initialState: AccountState = {
   plans: [],
   quota: {
     storage: { allocated: 0, used: 0 },
-    active_projects: { allocated: 0, monthly_usage: 0, is_monthly: false, used: 0 },
+    active_projects: { allocated: 0, month_usage: 0, is_monthly: false, used: 0 },
     users: { admin: { allocated: 0, used: 0 } },
   },
   user: undefined,

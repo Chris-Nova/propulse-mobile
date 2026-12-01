@@ -1,10 +1,6 @@
-import { Screen } from '@/components/shared';
-import ActivatePlan from '@/components/billing/ActivatePlan';
+import { Redirect } from 'expo-router';
 
-export default function ActivatePlanScreen() {
-  return (
-    <Screen title="Subscribe" scrollable={false}>
-      <ActivatePlan />
-    </Screen>
-  );
+// Replaced by the Billing screen
+export default function Legacy() {
+  return <Redirect href={'/(app)/account/billing' as any} />;
 }

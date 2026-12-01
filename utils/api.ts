@@ -26,6 +26,15 @@ export const registerSignOutCallback = (cb: () => void) => {
   _signOutCallback = cb;
 };
 
+// Called when the server refuses something because the plan does not cover it (e.g. sending a
+// message after the trial ended). The billing screens' own requests are left out, so the prompt
+// never appears on top of them.
+let _subscriptionRequiredCallback: ((message?: string) => void) | null = null;
+
+export const registerSubscriptionRequiredCallback = (cb: (message?: string) => void) => {
+  _subscriptionRequiredCallback = cb;
+};
+
 export const Fetch = async (props: FetchPayload): Promise<FetchResponse> => {
   const {
     contentType = 'application/json',
@@ -77,6 +86,13 @@ export const Fetch = async (props: FetchPayload): Promise<FetchResponse> => {
       );
       if (isExpiredToken && _signOutCallback) {
         _signOutCallback();
+      }
+      if (
+        data?.code === 'subscription_required' &&
+        _subscriptionRequiredCallback &&
+        !/^\/(subscription|payment)/.test(path ?? '')
+      ) {
+        _subscriptionRequiredCallback(typeof data?.message === 'string' ? data.message : undefined);
       }
     }
 

@@ -128,6 +128,21 @@ export const Account = () => {
               onPress={() => go('/(app)/account/notifications')}
             />
           </Card>
+          {/* Only company admins have a plan to manage */}
+          {user?.role === 'admin' && (
+            <>
+              <Gap h={8} />
+              <Card>
+                <Row
+                  big
+                  icon="card-outline"
+                  title="Billing & Plan"
+                  subtitle="Manage your subscription and usage"
+                  onPress={() => go('/(app)/account/billing')}
+                />
+              </Card>
+            </>
+          )}
 
           <TouchableOpacity
             onPress={confirmLogOut}

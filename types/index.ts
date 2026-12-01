@@ -402,7 +402,7 @@ export interface PlanQuota {
   storage: { allocated: number | 'unlimited'; used: number };
   active_projects: {
     allocated: number | 'unlimited';
-    monthly_usage: number;
+    month_usage?: number;
     is_monthly: boolean;
     used: number;
   };

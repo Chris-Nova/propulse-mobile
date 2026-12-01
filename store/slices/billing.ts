@@ -1,9 +1,8 @@
-import { router } from 'expo-router';
 import { AppDispatch, store } from '@/store';
 import { Fetch } from '@/utils/api';
 import { startAsyncAction, endAsyncAction } from '@/store/reducers/asyncActions';
 import { showFeedback } from '@/store/reducers/feedback';
-import { setSubscription, setPlans } from '@/store/reducers/account';
+import { fetchSubscription, fetchSubscriptionPlans, fetchSubscriptionQuota } from '@/store/slices/teams';
 
 const finishAsyncAction = (payload: any) => (dispatch: AppDispatch) => {
   if (payload.feedbackType) {
@@ -13,115 +12,95 @@ const finishAsyncAction = (payload: any) => (dispatch: AppDispatch) => {
   dispatch(endAsyncAction(payload));
 };
 
-export const activateFreeTrial = () => async (dispatch: AppDispatch) => {
-  dispatch(startAsyncAction('activateFreeTrial'));
+// Where Stripe sends the person after paying or cancelling. They close the browser and come back
+// to the app, which then asks the server whether the payment went through.
+const WEB_URL = 'https://app.getpropulse.app';
+export const CHECKOUT_SUCCESS_URL = `${WEB_URL}/dashboard/account?checkout=success`;
+export const CHECKOUT_CANCEL_URL = `${WEB_URL}/dashboard/account?checkout=cancelled`;
 
-  const { success, message, data } = await Fetch({
-    path: '/payment/subscription',
-    method: 'POST',
-  });
+const toast = (message: string, type: 'success' | 'error' | 'info') => (dispatch: AppDispatch) =>
+  dispatch(showFeedback({ feedbackType: 'notification', type, message } as any));
 
-  dispatch(finishAsyncAction({
-    feedbackType: 'notification',
-    target: 'activateFreeTrial',
-    success,
-    message,
-  }) as any);
-
-  if (success && data) {
-    dispatch(setSubscription(data));
-    router.replace('/(app)/dashboard');
-  }
-
-  return success;
+// Subscription, plans and usage, together
+export const refreshBilling = () => async (dispatch: AppDispatch) => {
+  await Promise.all([
+    dispatch(fetchSubscription() as any),
+    dispatch(fetchSubscriptionPlans() as any),
+    dispatch(fetchSubscriptionQuota() as any),
+  ]);
 };
 
-export const createPaymentIntent = (planName: string, quantity = 1) => async (dispatch: AppDispatch) => {
+// Step 1 of subscribing: ask the server for a Stripe Checkout page. Returns what the screen needs to
+// open it, or null if the server said no (the reason is shown).
+export const startCheckout = (planName: string, seats = 1) => async (dispatch: AppDispatch) => {
   dispatch(startAsyncAction('createPaymentIntent'));
 
   const { success, message, data } = await Fetch({
     path: '/payment-intent',
     method: 'POST',
-    body: { plan_name: planName, quantity },
+    body: {
+      plan_name: planName,
+      success_url: CHECKOUT_SUCCESS_URL,
+      cancel_url: CHECKOUT_CANCEL_URL,
+      // Only the Pro plan is priced per seat
+      ...(planName === 'pro' ? { user_count: seats } : {}),
+    },
   });
 
-  dispatch(finishAsyncAction({ target: 'createPaymentIntent', success, message }) as any);
+  dispatch(finishAsyncAction({
+    feedbackType: success ? undefined : 'notification',
+    target: 'createPaymentIntent',
+    success,
+    message,
+  }) as any);
 
-  return data;
+  if (!success || !data?.url || !data?.checkout_session_id) return null;
+  return { url: data.url as string, sessionId: data.checkout_session_id as string };
 };
 
-export const createSetupIntent = () => async (dispatch: AppDispatch) => {
-  dispatch(startAsyncAction('createSetupIntent'));
-
-  const { success, message, data } = await Fetch({
-    path: '/payment/setup',
-    method: 'POST',
-  });
-
-  dispatch(finishAsyncAction({ target: 'createSetupIntent', success, message }) as any);
-
-  return data;
-};
-
-export const createSubscription = (planName: string, paymentMethodId: string, quantity = 1) => async (dispatch: AppDispatch) => {
+// Step 2: after the browser is closed, ask the server whether that checkout was paid. Safe to call
+// more than once (the server answers "already processed"). Returns true once the plan is active.
+export const confirmCheckout = (sessionId: string) => async (dispatch: AppDispatch) => {
   dispatch(startAsyncAction('createSubscription'));
 
-  const { success, message, data } = await Fetch({
-    path: '/payment/subscription',
+  const { success, message } = await Fetch({
+    path: `/subscription/payment/${sessionId}`,
     method: 'POST',
-    body: { plan_name: planName, payment_method: paymentMethodId, quantity },
   });
 
-  dispatch(finishAsyncAction({
-    feedbackType: 'notification',
-    target: 'createSubscription',
-    success,
-    message,
-  }) as any);
+  dispatch(finishAsyncAction({ target: 'createSubscription', success, message }) as any);
 
-  if (success && data) {
-    dispatch(setSubscription(data));
-    router.replace('/(app)/account');
+  // The webhook may already have activated the plan, so look at the subscription itself
+  await dispatch(refreshBilling() as any);
+  const subscription = store.getState().account.subscription;
+  const active = subscription.status === 'active' && !subscription.is_trial;
+
+  if (success || active) {
+    dispatch(toast('Your subscription is active. Thank you!', 'success'));
+    return true;
   }
-
-  return success;
+  return false;
 };
 
-export const updateSubscriptionPlan = (planName: string) => async (dispatch: AppDispatch) => {
+// Switch between plans for someone who already pays. The server only allows this once there is a
+// Stripe subscription; anyone else subscribes through Checkout.
+export const changePlan = (planName: string, isUpgrade: boolean, seats = 1) => async (dispatch: AppDispatch) => {
   dispatch(startAsyncAction('updateSubscriptionPlan'));
 
-  const { success, message, data } = await Fetch({
+  const { success, message } = await Fetch({
     path: '/subscription',
-    method: 'PATCH',
-    body: { plan_name: planName },
+    method: 'PUT',
+    body: { plan_name: planName, is_upgrade: isUpgrade, quantity: seats },
   });
 
   dispatch(finishAsyncAction({
     feedbackType: 'notification',
     target: 'updateSubscriptionPlan',
     success,
-    message,
+    message: success ? 'Your plan has been updated.' : message,
   }) as any);
 
-  if (success && data) dispatch(setSubscription(data));
-
-  return success;
-};
-
-export const addPaymentMethod = (paymentMethodId: string) => async (dispatch: AppDispatch) => {
-  const { success, message, data } = await Fetch({
-    path: '/payment/setup',
-    method: 'POST',
-    body: { payment_method_id: paymentMethodId },
-  });
-
-  dispatch(finishAsyncAction({
-    feedbackType: 'notification',
-    target: 'updateSubscriptionPlan',
-    success,
-    message,
-  }) as any);
-
+  if (success) await dispatch(refreshBilling() as any);
   return success;
 };
 

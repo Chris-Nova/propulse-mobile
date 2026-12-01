@@ -116,6 +116,7 @@ export default function AppLayout() {
       <Tabs.Screen name="account/delete-account" options={hidden} />
       <Tabs.Screen name="account/preferences" options={hidden} />
       <Tabs.Screen name="account/notifications" options={hidden} />
+      <Tabs.Screen name="account/billing" options={hidden} />
       {/* The Edit Profile design has no tab bar */}
       <Tabs.Screen name="account/edit-profile" options={{ ...hidden, tabBarStyle: { display: 'none' } }} />
       <Tabs.Screen name="projects/create" options={hidden} />

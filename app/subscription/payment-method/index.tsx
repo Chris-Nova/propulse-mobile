@@ -1,10 +1,6 @@
-import { Screen } from '@/components/shared';
-import PaymentMethod from '@/components/billing/PaymentMethod';
+import { Redirect } from 'expo-router';
 
-export default function PaymentMethodScreen() {
-  return (
-    <Screen title="Payment Method" scrollable={false}>
-      <PaymentMethod />
-    </Screen>
-  );
+// Replaced by the Billing screen
+export default function Legacy() {
+  return <Redirect href={'/(app)/account/billing' as any} />;
 }
