@@ -17,6 +17,7 @@ export const getStripe = (): StripeModule | null => {
 };
 
 export const STRIPE_PUBLISHABLE_KEY = process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY ?? '';
+console.log('=========================================', process.env);
 
 // Safe to call before every use; Stripe is only initialised once per key.
 export const ensureStripeReady = async (): Promise<StripeModule | null> => {

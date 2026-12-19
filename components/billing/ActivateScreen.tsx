@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, AppState } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { activateSubscription, refreshBilling } from '@/store/slices/billing';
+import { activateSubscription, refreshBilling, startCheckout, confirmCheckout } from '@/store/slices/billing';
 import { BRAND_PURPLE } from '@/constants/authTheme';
 import { SettingsShell } from '@/components/settings/SettingsShell';
 import { Card, Gap, useSettingsTheme } from '@/components/settings/parts';
@@ -20,7 +21,7 @@ export const ActivateScreen = () => {
   const dispatch = useAppDispatch();
   const { theme, accent } = useSettingsTheme();
   const params = useLocalSearchParams<{ planName?: string; is_free_trial?: string }>();
-  const { plans } = useAppSelector((s) => s.account);
+  const { plans, subscription } = useAppSelector((s) => s.account);
 
   const planName = String(params.planName ?? 'basic');
   const isFreeTrial = params.is_free_trial === 'true';
@@ -28,6 +29,12 @@ export const ActivateScreen = () => {
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [seats, setSeats] = useState(planName === 'pro' ? MIN_SEATS : 1);
+  // A Checkout that was opened and not yet confirmed
+  const [pending, setPending] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [notPaidYet, setNotPaidYet] = useState(false);
+  const pendingRef = useRef<string | null>(null);
+  pendingRef.current = pending;
 
   const load = useCallback(async () => {
     await dispatch(refreshBilling() as any);
@@ -39,17 +46,54 @@ export const ActivateScreen = () => {
   // A free trial shows what the trial includes (the web shows the Enterprise plan's features)
   const shown = isFreeTrial ? plans.find((p) => p.name === 'enterprise') ?? plan : plan;
   const isPro = planName === 'pro';
+  // The card form only starts a first free trial. Anyone with an ended trial or a plan on record pays
+  // through Checkout (the server answers "subscribe via checkout" to the card form for them).
+  const viaCheckout = !isFreeTrial && (subscription.is_trial_expired || !!subscription.plan);
   const total = plan ? (isPro ? plan.price * seats : plan.price) : 0;
   const features = Object.values(shown?.features ?? {}) as { text: string; supported?: boolean }[];
 
   useEffect(() => { setSeats(isPro ? MIN_SEATS : 1); }, [isPro]);
 
+  const finish = () =>
+    router.replace(isFreeTrial ? ('/(app)/dashboard' as any) : ('/(app)/account/billing' as any));
+
+  const check = useCallback(async (sessionId: string) => {
+    setChecking(true);
+    const ok = await dispatch(confirmCheckout(sessionId) as any);
+    setChecking(false);
+    if (ok) {
+      setPending(null);
+      setNotPaidYet(false);
+      router.replace('/(app)/account/billing' as any);
+    } else {
+      setNotPaidYet(true);
+    }
+  }, [dispatch]);
+
+  // Coming back to the app from the browser: ask the server whether the payment went through
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && pendingRef.current) check(pendingRef.current);
+    });
+    return () => sub.remove();
+  }, [check]);
+
   const submit = async () => {
     if (!plan) return;
     setBusy(true);
+    if (viaCheckout) {
+      const result = await dispatch(startCheckout(plan.name, seats) as any);
+      setBusy(false);
+      if (!result) return;
+      setPending(result.sessionId);
+      setNotPaidYet(false);
+      // iOS resolves this when the sheet closes; on Android the app-state listener does the same job
+      WebBrowser.openBrowserAsync(result.url).then(() => check(result.sessionId));
+      return;
+    }
     const result = await dispatch(activateSubscription(plan.name, seats, isFreeTrial) as any);
     setBusy(false);
-    if (result === 'saved') router.replace(isFreeTrial ? ('/(app)/dashboard' as any) : ('/(app)/account/billing' as any));
+    if (result === 'saved') finish();
   };
 
   return (
@@ -67,7 +111,9 @@ export const ActivateScreen = () => {
           <Text style={{ color: theme.text, fontSize: 17, fontWeight: '700', lineHeight: 24 }}>
             {isFreeTrial
               ? `Provide your card details to begin your ${TRIAL_DAYS}-day free trial.`
-              : 'Provide your card details to make payment.'}
+              : viaCheckout
+                ? 'Your free trial has ended. Subscribe to keep going.'
+                : 'Provide your card details to make payment.'}
           </Text>
 
           <View style={{ marginTop: 12, gap: 8 }}>
@@ -76,7 +122,9 @@ export const ActivateScreen = () => {
               <Text style={{ flex: 1, color: theme.text, fontSize: 13, lineHeight: 19 }}>
                 {isFreeTrial
                   ? `Your card is saved securely with Stripe to start your ${plan.display_name} free trial.`
-                  : `You’ll be charged ${money(total)} for the ${plan.display_name} plan.`}
+                  : viaCheckout
+                    ? `You’ll be charged ${money(total)} / month for the ${plan.display_name} plan on Stripe’s secure checkout page.`
+                    : `You’ll be charged ${money(total)} for the ${plan.display_name} plan.`}
               </Text>
             </View>
             <View style={styles.note}>
@@ -158,6 +206,29 @@ export const ActivateScreen = () => {
             <Ionicons name="lock-closed-outline" size={12} color={theme.muted} />
             <Text style={{ color: theme.muted, fontSize: 11.5 }}>Card details are handled securely by Stripe.</Text>
           </View>
+
+          {!!pending && (
+            <>
+              <Gap />
+              <Card style={styles.cardPad}>
+                <Text style={{ color: theme.text, fontSize: 15, fontWeight: '700' }}>Finishing your payment</Text>
+                <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18, marginTop: 6 }}>
+                  {checking
+                    ? 'Confirming your payment…'
+                    : notPaidYet
+                      ? 'We haven’t received a payment yet. If you’ve just paid, give it a moment and check again.'
+                      : 'Once you’ve paid in the browser, come back here. We’ll confirm it automatically.'}
+                </Text>
+                <TouchableOpacity
+                  onPress={() => pending && check(pending)}
+                  disabled={checking}
+                  style={[styles.btn, { backgroundColor: BRAND_PURPLE, marginTop: 14, opacity: checking ? 0.6 : 1 }]}
+                >
+                  {checking ? <ActivityIndicator color="#FFFFFF" /> : <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '600' }}>Check payment</Text>}
+                </TouchableOpacity>
+              </Card>
+            </>
+          )}
         </>
       )}
     </SettingsShell>

@@ -1,12 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
-  View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Linking, AppState,
+  View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Linking,
 } from 'react-native';
 import { useFocusEffect, router } from 'expo-router';
-import * as WebBrowser from 'expo-web-browser';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { refreshBilling, startCheckout, confirmCheckout, changePlan } from '@/store/slices/billing';
+import { refreshBilling, changePlan } from '@/store/slices/billing';
 import { Plan, PlanQuota, PaymentMethod } from '@/types';
 import { BRAND_PURPLE } from '@/constants/authTheme';
 import { formatLong } from '@/utils/format';
@@ -260,12 +259,6 @@ export const BillingScreen = () => {
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [seats, setSeats] = useState(MIN_SEATS);
-  // A Checkout that was opened and not yet confirmed
-  const [pending, setPending] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [notPaidYet, setNotPaidYet] = useState(false);
-  const pendingRef = useRef<string | null>(null);
-  pendingRef.current = pending;
 
   const load = useCallback(async () => {
     await dispatch(refreshBilling() as any);
@@ -273,26 +266,6 @@ export const BillingScreen = () => {
   }, [dispatch]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
-
-  const check = useCallback(async (sessionId: string) => {
-    setChecking(true);
-    const ok = await dispatch(confirmCheckout(sessionId) as any);
-    setChecking(false);
-    if (ok) {
-      setPending(null);
-      setNotPaidYet(false);
-    } else {
-      setNotPaidYet(true);
-    }
-  }, [dispatch]);
-
-  // Coming back to the app from the browser: ask the server whether the payment went through
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && pendingRef.current) check(pendingRef.current);
-    });
-    return () => sub.remove();
-  }, [check]);
 
   const sorted = [...plans].sort((a, b) => rank(a.name) - rank(b.name));
   const plan = subscription.plan;
@@ -309,9 +282,12 @@ export const BillingScreen = () => {
     if (paid && plan?.name === p.name) return { kind: 'current' };
     if (p.name === 'enterprise') return { kind: 'contact' };
     if (onTrial) return { kind: 'none' };
-    if (paid) {
-      if (plan?.name === 'enterprise') return { kind: 'none' };
-      const isUpgrade = rank(p.name) > rank(plan?.name);
+    // Like the web, anyone who still has a plan on record (including an inactive one after the trial
+    // ended) is offered Upgrade / Downgrade rather than Subscribe
+    if (plan) {
+      if (paid && plan.name === 'enterprise') return { kind: 'none' };
+      if (plan.name === p.name) return { kind: 'checkout', label: 'Subscribe' };
+      const isUpgrade = rank(p.name) > rank(plan.name);
       return { kind: 'change', label: isUpgrade ? 'Upgrade' : 'Downgrade', isUpgrade };
     }
     // Same as the web: no plan yet and the free trial not used up → "Start Free Trial"
@@ -328,38 +304,18 @@ export const BillingScreen = () => {
       params: { planName: p.name, is_free_trial: 'true' },
     } as any);
 
-  const subscribe = (p: Plan) => {
-    const n = seatsFor(p);
-    const total = p.billing_unit === 'per_seat' ? p.price * n : p.price;
-    Alert.alert(
-      `Subscribe to ${p.display_name}?`,
-      `You’ll be taken to Stripe’s secure checkout page to pay ${money(total)} / month` +
-        `${p.billing_unit === 'per_seat' ? ` for ${n} users` : ''}. Come back to the app when you’re done.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Continue',
-          onPress: async () => {
-            setBusy(p.name);
-            const result = await dispatch(startCheckout(p.name, n) as any);
-            setBusy(null);
-            if (!result) return;
-            setPending(result.sessionId);
-            setNotPaidYet(false);
-            // On iOS this resolves when the sheet is closed; on Android the app-state listener above
-            // does the same job when the person returns
-            WebBrowser.openBrowserAsync(result.url).then(() => check(result.sessionId));
-          },
-        },
-      ]
-    );
-  };
+  // The web's /subscription/activate/<plan> page; for an ended trial it pays through Checkout
+  const subscribe = (p: Plan) =>
+    router.push({ pathname: '/(app)/account/activate', params: { planName: p.name } } as any);
 
   const change = (p: Plan, isUpgrade: boolean) => {
     const n = seatsFor(p);
+    const price = `$${p.price}${p.billing_unit === 'per_seat' ? ' per user' : ''}`;
     Alert.alert(
       `${isUpgrade ? 'Upgrade' : 'Downgrade'} to ${p.display_name}?`,
-      'Your plan changes right away, and Stripe adjusts your next bill for the difference.',
+      paid
+        ? 'Your plan changes right away, and Stripe adjusts your next bill for the difference.'
+        : `You’re choosing the ${p.display_name} plan (${price}). If billing isn’t set up yet, we’ll guide you through it.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -368,8 +324,21 @@ export const BillingScreen = () => {
             setBusy(p.name);
             const result = await dispatch(changePlan(p.name, isUpgrade, n) as any);
             setBusy(null);
-            // The server wants a card first, as the web does: take them to add one
-            if (result === 'needs_card') {
+            if (result !== 'needs_card') return;
+
+            // The server has no Stripe subscription to change yet ("billing_setup_required"). The web
+            // sends the person to its payment-method page. Saving a card does not create the
+            // subscription, so once a card exists, going there again would loop: use Checkout instead.
+            if (hasCard) {
+              Alert.alert(
+                'Complete your subscription',
+                `Your plan isn’t linked to billing yet, so we’ll take you to Stripe’s secure checkout to subscribe to ${p.display_name}.`,
+                [
+                  { text: 'Not now', style: 'cancel' },
+                  { text: 'Continue', onPress: () => subscribe(p) },
+                ]
+              );
+            } else {
               Alert.alert(
                 'Add a payment method',
                 'Please set up your payment method first, then choose your plan again.',
@@ -433,37 +402,6 @@ export const BillingScreen = () => {
         </View>
         {loaded && <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18, marginTop: 10 }}>{detail}</Text>}
       </Card>
-
-      {!!pending && (
-        <>
-          <Gap />
-          <Card style={styles.cardPad}>
-            <Text style={{ color: theme.text, fontSize: 15, fontWeight: '700' }}>Finishing your payment</Text>
-            <Text style={{ color: theme.muted, fontSize: 12.5, lineHeight: 18, marginTop: 6 }}>
-              {checking
-                ? 'Confirming your payment…'
-                : notPaidYet
-                  ? 'We haven’t received a payment yet. If you’ve just paid, give it a moment and check again.'
-                  : 'Once you’ve paid in the browser, come back here. We’ll confirm it automatically.'}
-            </Text>
-            <View style={styles.pendingBtns}>
-              <TouchableOpacity
-                onPress={() => pending && check(pending)}
-                disabled={checking}
-                style={[styles.smallBtn, { backgroundColor: BRAND_PURPLE, opacity: checking ? 0.6 : 1 }]}
-              >
-                {checking ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.smallBtnText}>Check payment</Text>}
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => { setPending(null); setNotPaidYet(false); }}
-                style={[styles.smallBtn, { borderWidth: 1, borderColor: theme.cardBorder }]}
-              >
-                <Text style={[styles.smallBtnText, { color: theme.text }]}>Dismiss</Text>
-              </TouchableOpacity>
-            </View>
-          </Card>
-        </>
-      )}
 
       {loaded && (
         <>
@@ -536,7 +474,6 @@ const styles = StyleSheet.create({
   },
   stepBtn: { width: 34, height: 34, borderRadius: 17, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   btn: { height: 46, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginTop: 16 },
-  pendingBtns: { flexDirection: 'row', gap: 10, marginTop: 14 },
   smallBtn: { height: 40, borderRadius: 10, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', minWidth: 110 },
   smallBtnText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '600' },
 });
